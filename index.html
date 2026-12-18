@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Merry Christmas ✨ 粉色星轨圣诞树</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #08030c;
+      background: radial-gradient(circle at 50% 42%, #1d091f 0%, #0d0412 52%, #050208 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      touch-action: none;
+    }
+
+    #canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .title-wrap {
+      position: fixed;
+      top: max(28px, env(safe-area-inset-top, 28px));
+      left: 0;
+      right: 0;
+      text-align: center;
+      pointer-events: none;
+      z-index: 10;
+      opacity: 0;
+      transform: translateY(-10px);
+      transition: opacity 1.8s ease, transform 1.8s ease;
+    }
+
+    .title-wrap.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .title-main {
+      font-family: "Georgia", "Times New Roman", "Snell Roundhand", "Brush Script MT", serif;
+      font-style: italic;
+      font-size: clamp(28px, 7.5vw, 44px);
+      font-weight: 400;
+      letter-spacing: 2px;
+      color: #ffe8f3;
+      text-shadow:
+        0 0 10px rgba(255, 130, 190, 0.9),
+        0 0 24px rgba(255, 85, 165, 0.7),
+        0 0 48px rgba(255, 170, 215, 0.45);
+    }
+
+    .controls {
+      position: fixed;
+      bottom: max(24px, env(safe-area-inset-bottom, 24px));
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .btn {
+      pointer-events: auto;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 180, 218, 0.35);
+      background: rgba(35, 10, 34, 0.48);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #ffd9ec;
+      font-size: 13px;
+      letter-spacing: 1px;
+      cursor: pointer;
+      outline: none;
+      box-shadow: 0 0 18px rgba(255, 105, 180, 0.22);
+      transition: transform 0.2s ease, background 0.2s ease, opacity 0.6s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.94);
+      background: rgba(255, 120, 185, 0.28);
+    }
+
+    .hint {
+      position: fixed;
+      bottom: max(68px, calc(env(safe-area-inset-bottom, 24px) + 46px));
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 12px;
+      color: rgba(255, 210, 232, 0.48);
+      letter-spacing: 1.5px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 1.5s ease;
+    }
+
+    .hint.show {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="title-wrap" id="titleWrap">
+    <div class="title-main">Merry Christmas</div>
+  </div>
+
+  <div class="hint" id="hint">左右滑动可旋转圣诞树 · 点击绽放星光</div>
+
+  <div class="controls">
+    <button class="btn" id="replayBtn">✨ 重播星轨</button>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d', { alpha: true });
+      const titleWrap = document.getElementById('titleWrap');
+      const hintEl = document.getElementById('hint');
+      const replayBtn = document.getElementById('replayBtn');
+
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // 3D 场景参数
+      let treeHeight = 420;
+      let treeRadius = 155;
+      let fov = 620;
+      let centerX = 0;
+      let centerY = 0;
+
+      // 动画状态
+      const INTRO_DURATION = 5800; // 星星环绕成树时长（毫秒）
+      const SPIRAL_TURNS = 5.5;    // 星星环绕树的圈数
+      let startTime = performance.now();
+      let progress = 0;            // 0 -> 1 树显现进度
+      let topStarBursted = false;
+      let topStarScale = 0;
+
+      // 旋转控制
+      let rotY = 0;
+      let autoRotSpeed = 0.0042;
+      let dragVelY = 0;
+      let isDragging = false;
+      let lastTouchX = 0;
+
+      // 预渲染发光贴图，保证 iOS 微信 WebView 满帧流畅
+      const PALETTE = [
+        { r: 255, g: 185, b: 220 }, // 樱花粉
+        { r: 255, g: 130, b: 192 }, // 梦幻粉
+        { r: 255, g: 88,  b: 162 }, // 玫瑰粉
+        { r: 255, g: 226, b: 242 }, // 奶白粉
+        { r: 255, g: 235, b: 200 }, // 香槟星光金
+        { r: 255, g: 165, b: 210 }  // 柔粉
+      ];
+
+      function createGlowSprite(r, g, b, size) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const gctx = c.getContext('2d');
+        const half = size / 2;
+        const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0, `rgba(255, 255, 255, 1)`);
+        grad.addColorStop(0.18, `rgba(${r}, ${g}, ${b}, 0.95)`);
+        grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.35)`);
+        grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+        gctx.fillStyle = grad;
+        gctx.fillRect(0, 0, size, size);
+        return c;
+      }
+
+      const glowSprites = PALETTE.map(p => createGlowSprite(p.r, p.g, p.b, 48));
+      const starSprite = createGlowSprite(255, 220, 175, 96);
+      const pinkStarSprite = createGlowSprite(255, 145, 205, 96);
+
+      // 粒子容器
+      let treeParticles = [];
+      let ribbonParticles = [];
+      let groundParticles = [];
+      let snowParticles = [];
+      let bgStars = [];
+      let trailParticles = [];
+      let burstParticles = [];
+
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        canvas.style.width = width + 'px';
+        canvas.style.height = height + 'px';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const minDim = Math.min(width, height);
+        treeHeight = Math.min(height * 0.56, minDim * 1.18, 490);
+        treeRadius = treeHeight * 0.38;
+        fov = Math.max(520, treeHeight * 1.45);
+        centerX = width * 0.5;
+        centerY = height * 0.55;
+
+        initScene();
+      }
+
+      // 计算引导星在进度 u (0..1) 时的 3D 位置（沿圣诞树外轮廓盘旋上升）
+      function getGuideStarPos(u) {
+        const clamped = Math.max(0, Math.min(1, u));
+        // 缓动：起步顺滑，接近树顶略微收拢优雅停驻
+        const y = (0.5 - clamped) * treeHeight; // 底部 +H/2 -> 顶部 -H/2
+        const r = Math.pow(1 - clamped, 0.92) * (treeRadius * 1.08);
+        const angle = clamped * Math.PI * 2 * SPIRAL_TURNS;
+        return {
+          x: Math.cos(angle) * r,
+          y: y,
+          z: Math.sin(angle) * r,
+          angle: angle,
+          r: r
+        };
+      }
+
+      function initScene() {
+        treeParticles = [];
+        ribbonParticles = [];
+        groundParticles = [];
+        snowParticles = [];
+        bgStars = [];
+
+        // 1. 树身粉色粒子（带轻微层叠树枝感）
+        const treeCount = width < 480 ? 1550 : 2000;
+        for (let i = 0; i < treeCount; i++) {
+          // 高度分布：让底部更茂密，顶部更精致
+          const hNorm = 1 - Math.pow(Math.random(), 1.38); // 0=底, 1=顶
+          const y = (0.5 - hNorm) * treeHeight;
+
+          // 模拟圣诞树 7 层枝桠微凸轮廓
+          const tierWave = 1 + 0.11 * Math.sin(hNorm * Math.PI * 14);
+          const maxR = Math.pow(1 - hNorm, 0.92) * treeRadius * tierWave;
+          // 大部分粒子靠外轮廓，少量在树体内部增加蓬松感
+          const radialDist = Math.pow(Math.random(), 0.42) * maxR;
+          const angle = Math.random() * Math.PI * 2;
+
+          // 颜色倾向：主体樱花粉/梦幻粉，少量奶白与金星点缀
+          const randColor = Math.random();
+          let colorIdx = 0;
+          if (randColor < 0.34) colorIdx = 0;
+          else if (randColor < 0.62) colorIdx = 1;
+          else if (randColor < 0.78) colorIdx = 2;
+          else if (randColor < 0.91) colorIdx = 3;
+          else if (randColor < 0.96) colorIdx = 4;
+          else colorIdx = 5;
+
+          // 根据高度决定何时被引导星点亮（略微滞后一点更有拖曳点亮感）
+          const revealT = Math.max(0.01, Math.min(0.99, hNorm * 0.96 + (Math.random() - 0.5) * 0.055));
+
+          treeParticles.push({
+            x: Math.cos(angle) * radialDist,
+            y: y,
+            z: Math.sin(angle) * radialDist,
+            size: (Math.random() * 2.4 + 1.3) * (colorIdx === 4 ? 1.25 : 1),
+            colorIdx,
+            revealT,
+            alpha: 0,
+            twinklePhase: Math.random() * Math.PI * 2,
+            twinkleSpeed: 0.025 + Math.random() * 0.045,
+            // 显现时的微偏移，产生从星轨轻轻落位的效果
+            offsetX: (Math.random() - 0.5) * 28,
+            offsetY: (Math.random() - 0.5) * 22,
+            offsetZ: (Math.random() - 0.5) * 28
+          });
+        }
+
+        // 2. 缠绕树身的粉金光带粒子（与引导星轨迹高度呼应）
+        const ribbonCount = 460;
+        for (let i = 0; i < ribbonCount; i++) {
+          const u = i / ribbonCount;
+          const pos = getGuideStarPos(u);
+          const spread = (1 - u) * 7 + 1.5;
+          ribbonParticles.push({
+            x: pos.x + (Math.random() - 0.5) * spread,
+            y: pos.y + (Math.random() - 0.5) * spread,
+            z: pos.z + (Math.random() - 0.5) * spread,
+            size: Math.random() * 2.6 + 1.8,
+            colorIdx: Math.random() < 0.55 ? 4 : 3,
+            revealT: u,
+            alpha: 0,
+            twinklePhase: Math.random() * Math.PI * 2,
+            twinkleSpeed: 0.04 + Math.random() * 0.05
+          });
+        }
+
+        // 3. 树底星尘光环
+        const groundCount = 320;
+        for (let i = 0; i < groundCount; i++) {
+          const ring = Math.random();
+          const r = treeRadius * (0.35 + Math.pow(ring, 0.7) * 1.15);
+          const angle = Math.random() * Math.PI * 2;
+          groundParticles.push({
+            x: Math.cos(angle) * r,
+            y: treeHeight * 0.5 + 8 + (Math.random() - 0.5) * 6,
+            z: Math.sin(angle) * r,
+            size: Math.random() * 2.1 + 1.0,
+            colorIdx: Math.random() < 0.7 ? 0 : 3,
+            twinklePhase: Math.random() * Math.PI * 2,
+            twinkleSpeed: 0.02 + Math.random() * 0.03,
+            orbitSpeed: 0.002 + (1 - ring) * 0.003
+          });
+        }
+
+        // 4. 飘落雪花
+        const snowCount = 85;
+        for (let i = 0; i < snowCount; i++) {
+          snowParticles.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: Math.random() * 2.2 + 0.8,
+            vx: (Math.random() - 0.5) * 0.45,
+            vy: Math.random() * 0.65 + 0.35,
+            alpha: Math.random() * 0.55 + 0.2,
+            swayPhase: Math.random() * Math.PI * 2
+          });
+        }
+
+        // 5. 夜空远景微星
+        const bgStarCount = 65;
+        for (let i = 0; i < bgStarCount; i++) {
+          bgStars.push({
+            x: Math.random() * width,
+            y: Math.random() * height * 0.75,
+            r: Math.random() * 1.3 + 0.4,
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.015 + Math.random() * 0.03
+          });
+        }
+      }
+
+      // 3D -> 2D 透视投影
+      function project(x, y, z, angleY) {
+        const cos = Math.cos(angleY);
+        const sin = Math.sin(angleY);
+        const rx = x * cos - z * sin;
+        const rz = x * sin + z * cos;
+        const depth = fov + rz + 80;
+        if (depth <= 10) return null;
+        const scale = fov / depth;
+        return {
+          sx: centerX + rx * scale,
+          sy: centerY + y * scale,
+          scale: scale,
+          rz: rz
+        };
+      }
+
+      // 生成引导星的星尘尾迹
+      function spawnGuideTrail(pos) {
+        for (let i = 0; i < 4; i++) {
+          trailParticles.push({
+            x: pos.x + (Math.random() - 0.5) * 6,
+            y: pos.y + (Math.random() - 0.5) * 6,
+            z: pos.z + (Math.random() - 0.5) * 6,
+            vx: (Math.random() - 0.5) * 0.85,
+            vy: (Math.random() - 0.2) * 0.9,
+            vz: (Math.random() - 0.5) * 0.85,
+            life: 1,
+            decay: 0.018 + Math.random() * 0.022,
+            size: Math.random() * 3.4 + 2.0,
+            colorIdx: Math.random() < 0.5 ? 4 : (Math.random() < 0.6 ? 0 : 3)
+          });
+        }
+      }
+
+      // 绽放星光粒子（树顶成星 / 用户点击）
+      function spawnBurst2D(sx, sy, count, isTopStar) {
+        for (let i = 0; i < count; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const speed = (Math.random() * (isTopStar ? 3.8 : 2.6) + 0.6);
+          burstParticles.push({
+            x: sx,
+            y: sy,
+            vx: Math.cos(ang) * speed,
+            vy: Math.sin(ang) * speed,
+            life: 1,
+            decay: 0.015 + Math.random() * 0.02,
+            size: Math.random() * (isTopStar ? 5.5 : 4.2) + 2.2,
+            colorIdx: Math.random() < 0.45 ? 4 : Math.floor(Math.random() * 4)
+          });
+        }
+      }
+
+      // 绘制闪耀的十字芒星（用于引导星和树顶星）
+      function drawSparkleStar(sx, sy, radius, time, isTop) {
+        ctx.save();
+        ctx.translate(sx, sy);
+
+        // 柔和粉金外光晕
+        const haloSize = radius * (isTop ? 6.2 : 5.2);
+        ctx.globalAlpha = isTop ? 0.9 : 0.95;
+        ctx.drawImage(pinkStarSprite, -haloSize / 2, -haloSize / 2, haloSize, haloSize);
+
+        const coreSize = radius * (isTop ? 3.8 : 3.2);
+        ctx.globalAlpha = 1;
+        ctx.drawImage(starSprite, -coreSize / 2, -coreSize / 2, coreSize, coreSize);
+
+        // 十字主光芒 + 旋转斜芒
+        const pulse = 0.88 + 0.18 * Math.sin(time * 0.006);
+        const rayLen = radius * (isTop ? 2.5 : 2.0) * pulse;
+        const rayWidth = Math.max(1.5, radius * 0.22);
+
+        function drawCross(len, w, rot, alpha) {
+          ctx.save();
+          ctx.rotate(rot);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = '#fff9f0';
+          ctx.beginPath();
+          ctx.moveTo(0, -len);
+          ctx.quadraticCurveTo(w * 0.35, -w * 0.35, len, 0);
+          ctx.quadraticCurveTo(w * 0.35, w * 0.35, 0, len);
+          ctx.quadraticCurveTo(-w * 0.35, w * 0.35, -len, 0);
+          ctx.quadraticCurveTo(-w * 0.35, -w * 0.35, 0, -len);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawCross(rayLen, rayWidth, Math.sin(time * 0.0015) * 0.08, 0.96);
+        drawCross(rayLen * 0.62, rayWidth * 0.85, Math.PI / 4 + Math.sin(time * 0.0015) * 0.08, 0.7);
+
+        ctx.restore();
+      }
+
+      function resetAnimation() {
+        startTime = performance.now();
+        progress = 0;
+        topStarBursted = false;
+        topStarScale = 0;
+        trailParticles = [];
+        burstParticles = [];
+        titleWrap.classList.remove('show');
+        hintEl.classList.remove('show');
+
+        for (let i = 0; i < treeParticles.length; i++) {
+          treeParticles[i].alpha = 0;
+        }
+        for (let i = 0; i < ribbonParticles.length; i++) {
+          ribbonParticles[i].alpha = 0;
+        }
+      }
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+
+        // 1. 更新开场星轨进度
+        const elapsed = now - startTime;
+        const rawP = Math.min(1, elapsed / INTRO_DURATION);
+        // 平滑缓动，开始略快、接近树顶柔和放缓
+        progress = 1 - Math.pow(1 - rawP, 1.55);
+
+        // 2. 更新旋转角度
+        if (!isDragging) {
+          rotY += autoRotSpeed + dragVelY;
+          dragVelY *= 0.94;
+        }
+
+        // 3. 清屏（深邃暗紫夜空，极淡尾影让光感更丝滑）
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.clearRect(0, 0, width, height);
+
+        // 绘制夜空微星
+        for (let i = 0; i < bgStars.length; i++) {
+          const s = bgStars[i];
+          s.phase += s.speed;
+          const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(s.phase));
+          ctx.fillStyle = `rgba(255, 225, 242, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 切换到高亮叠加模式，呈现梦幻发光粒子效果
+        ctx.globalCompositeOperation = 'lighter';
+
+        // 4. 树底星尘光环（随开场渐亮）
+        const groundAppear = Math.min(1, progress * 3.2);
+        for (let i = 0; i < groundParticles.length; i++) {
+          const p = groundParticles[i];
+          p.twinklePhase += p.twinkleSpeed;
+          const proj = project(p.x, p.y, p.z, rotY * 0.65);
+          if (!proj) continue;
+          const twinkle = 0.45 + 0.55 * Math.sin(p.twinklePhase);
+          const alpha = groundAppear * twinkle * 0.55;
+          if (alpha <= 0.01) continue;
+          const size = p.size * proj.scale * 4.4;
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(glowSprites[p.colorIdx], proj.sx - size / 2, proj.sy - size / 2, size, size);
+        }
+
+        // 5. 渲染粉色圣诞树身粒子（跟随引导星爬升逐渐显现并聚拢成型）
+        for (let i = 0; i < treeParticles.length; i++) {
+          const p = treeParticles[i];
+          if (progress >= p.revealT) {
+            if (p.alpha < 1) {
+              p.alpha = Math.min(1, p.alpha + 0.045);
+            }
+          }
+          if (p.alpha <= 0.005) continue;
+
+          // 从微散落到精准归位
+          const settle = 1 - Math.pow(1 - p.alpha, 3);
+          const curX = p.x + p.offsetX * (1 - settle);
+          const curY = p.y + p.offsetY * (1 - settle);
+          const curZ = p.z + p.offsetZ * (1 - settle);
+
+          const proj = project(curX, curY, curZ, rotY);
+          if (!proj) continue;
+
+          p.twinklePhase += p.twinkleSpeed;
+          const twinkle = 0.62 + 0.38 * Math.sin(p.twinklePhase);
+          // 深度微调透明度，前景更亮、背面略柔和
+          const depthFade = Math.max(0.35, Math.min(1, (proj.scale - 0.55) * 1.4));
+          const alpha = p.alpha * twinkle * depthFade * 0.92;
+          const drawSize = p.size * proj.scale * (4.2 + (1 - settle) * 3.0);
+
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(
+            glowSprites[p.colorIdx],
+            proj.sx - drawSize / 2,
+            proj.sy - drawSize / 2,
+            drawSize,
+            drawSize
+          );
+        }
+
+        // 6. 渲染环绕树身的粉金光带粒子
+        for (let i = 0; i < ribbonParticles.length; i++) {
+          const p = ribbonParticles[i];
+          if (progress >= p.revealT) {
+            if (p.alpha < 1) {
+              p.alpha = Math.min(1, p.alpha + 0.08);
+            }
+          }
+          if (p.alpha <= 0.005) continue;
+
+          const proj = project(p.x, p.y, p.z, rotY);
+          if (!proj) continue;
+
+          p.twinklePhase += p.twinkleSpeed;
+          const twinkle = 0.65 + 0.35 * Math.sin(p.twinklePhase);
+          const drawSize = p.size * proj.scale * 4.8;
+          ctx.globalAlpha = p.alpha * twinkle * 0.85;
+          ctx.drawImage(
+            glowSprites[p.colorIdx],
+            proj.sx - drawSize / 2,
+            proj.sy - drawSize / 2,
+            drawSize,
+            drawSize
+          );
+        }
+
+        // 7. 引导星星：环绕树的形状盘旋上升，直至抵达树顶
+        if (rawP < 1) {
+          const starPos = getGuideStarPos(progress);
+          spawnGuideTrail(starPos);
+
+          const proj = project(starPos.x, starPos.y, starPos.z, rotY);
+          if (proj) {
+            drawSparkleStar(proj.sx, proj.sy, 11 * proj.scale, now, false);
+          }
+        } else {
+          // 抵达树顶：触发星光绽放 & 显示祝福语
+          const topProj = project(0, -treeHeight * 0.5 - 8, 0, rotY);
+          if (!topStarBursted && topProj) {
+            topStarBursted = true;
+            spawnBurst2D(topProj.sx, topProj.sy, 48, true);
+            titleWrap.classList.add('show');
+            setTimeout(() => hintEl.classList.add('show'), 900);
+          }
+          if (topStarScale < 1) {
+            topStarScale = Math.min(1, topStarScale + 0.045);
+          }
+          if (topProj) {
+            const easeOutBack = 1 + 0.25 * Math.sin(topStarScale * Math.PI);
+            const r = 15.5 * topProj.scale * Math.min(1.12, topStarScale * easeOutBack);
+            drawSparkleStar(topProj.sx, topProj.sy, r, now, true);
+          }
+        }
+
+        // 8. 引导星拖尾星尘粒子
+        for (let i = trailParticles.length - 1; i >= 0; i--) {
+          const t = trailParticles[i];
+          t.x += t.vx;
+          t.y += t.vy;
+          t.z += t.vz;
+          t.life -= t.decay;
+          if (t.life <= 0) {
+            trailParticles.splice(i, 1);
+            continue;
+          }
+          const proj = project(t.x, t.y, t.z, rotY);
+          if (!proj) continue;
+          const drawSize = t.size * proj.scale * t.life * 4.5;
+          ctx.globalAlpha = t.life * 0.95;
+          ctx.drawImage(
+            glowSprites[t.colorIdx],
+            proj.sx - drawSize / 2,
+            proj.sy - drawSize / 2,
+            drawSize,
+            drawSize
+          );
+        }
+
+        // 9. 绽放星光粒子（树顶爆发 & 点击特效）
+        for (let i = burstParticles.length - 1; i >= 0; i--) {
+          const b = burstParticles[i];
+          b.x += b.vx;
+          b.y += b.vy;
+          b.vx *= 0.97;
+          b.vy = b.vy * 0.97 + 0.025;
+          b.life -= b.decay;
+          if (b.life <= 0) {
+            burstParticles.splice(i, 1);
+            continue;
+          }
+          const drawSize = b.size * (0.4 + b.life * 0.8) * 3.8;
+          ctx.globalAlpha = b.life;
+          ctx.drawImage(
+            glowSprites[b.colorIdx],
+            b.x - drawSize / 2,
+            b.y - drawSize / 2,
+            drawSize,
+            drawSize
+          );
+        }
+
+        // 10. 浪漫飘雪
+        ctx.globalCompositeOperation = 'source-over';
+        for (let i = 0; i < snowParticles.length; i++) {
+          const s = snowParticles[i];
+          s.swayPhase += 0.015;
+          s.x += s.vx + Math.sin(s.swayPhase) * 0.35;
+          s.y += s.vy;
+          if (s.y > height + 10) {
+            s.y = -10;
+            s.x = Math.random() * width;
+          }
+          if (s.x < -10) s.x = width + 10;
+          if (s.x > width + 10) s.x = -10;
+
+          ctx.fillStyle = `rgba(255, 232, 244, ${s.alpha})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 触摸与鼠标交互（完美支持 iOS 触屏）
+      let pointerDownX = 0;
+      let pointerDownY = 0;
+      let pointerMoved = false;
+
+      function onStart(clientX, clientY) {
+        isDragging = true;
+        lastTouchX = clientX;
+        pointerDownX = clientX;
+        pointerDownY = clientY;
+        pointerMoved = false;
+      }
+
+      function onMove(clientX, clientY) {
+        if (!isDragging) return;
+        const dx = clientX - lastTouchX;
+        if (Math.hypot(clientX - pointerDownX, clientY - pointerDownY) > 6) {
+          pointerMoved = true;
+        }
+        rotY += dx * 0.008;
+        dragVelY = dx * 0.0022;
+        lastTouchX = clientX;
+      }
+
+      function onEnd(clientX, clientY) {
+        if (isDragging && !pointerMoved) {
+          spawnBurst2D(clientX, clientY, 22, false);
+        }
+        isDragging = false;
+      }
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+          onStart(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+
+      canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+          onMove(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+
+      canvas.addEventListener('touchend', (e) => {
+        const touch = e.changedTouches && e.changedTouches[0];
+        if (touch) {
+          onEnd(touch.clientX, touch.clientY);
+        } else {
+          isDragging = false;
+        }
+      }, { passive: true });
+
+      canvas.addEventListener('mousedown', (e) => onStart(e.clientX, e.clientY));
+      window.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY));
+      window.addEventListener('mouseup', (e) => onEnd(e.clientX, e.clientY));
+
+      replayBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        resetAnimation();
+      });
+
+      window.addEventListener('resize', resize);
+      resize();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
